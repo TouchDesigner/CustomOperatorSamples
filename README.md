@@ -1,4 +1,4 @@
-# Custom Operator Samples
+# Custom Operator Samples - TouchDesigner 2025.30000 builds
 
 We hope these custom operators can be a starting point to developing for anybody including members of the community only beginning with c++ development.
 
