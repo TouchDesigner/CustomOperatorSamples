@@ -1364,10 +1364,27 @@ function(td_add_custom_op target)
 	endif()
 
 	# ---- Install: copy the plugin into TouchDesigner's Plugins folder ---------
-	# MODULE libraries (.dll, and .plugin bundles on macOS) use LIBRARY.
-	install(TARGETS ${target}
-		LIBRARY DESTINATION .
-		RUNTIME DESTINATION .)
+	if(APPLE)
+		# The .plugin in the output folder can be a symlink rather than the
+		# bundle: once Xcode has archived or installed (SKIP_INSTALL NO, above),
+		# it builds the bundle in UninstalledProducts and leaves a relative
+		# symlink to it here. install(TARGETS) would copy that symlink, which
+		# is dead in the destination, so copy the bundle it resolves to.
+		set(bundle "${out_dir}/${target}.plugin")
+		install(CODE "
+			get_filename_component(_td_bundle \"${bundle}\" REALPATH)
+			if(NOT IS_DIRECTORY \"\${_td_bundle}\")
+				message(FATAL_ERROR \"${target}: '${bundle}' has not been built (or is a symlink to '\${_td_bundle}', which does not exist). Build ${target} before installing.\")
+			endif()
+			file(INSTALL DESTINATION \"\${CMAKE_INSTALL_PREFIX}\" TYPE DIRECTORY
+				FILES \"\${_td_bundle}\" USE_SOURCE_PERMISSIONS)
+		")
+	else()
+		# MODULE libraries (.dll) use LIBRARY.
+		install(TARGETS ${target}
+			LIBRARY DESTINATION .
+			RUNTIME DESTINATION .)
+	endif()
 
 	# When this sample is the top-level project, make it the VS startup project.
 	if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
