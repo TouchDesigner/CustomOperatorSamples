@@ -24,6 +24,11 @@
 #       [WINDOWS_ONLY]                     # sample only builds on Windows
 #       [LINK_LIBRARIES <libs...>])
 #
+#   td_add_opencv_library(<target> COMPONENTS <modules...>)
+#       An INTERFACE library carrying TouchDesigner's OpenCV, found
+#       the same way as for td_add_custom_op(), for static libraries and tests
+#       that share code with the plugins. Configuring stops if it isn't found.
+#
 #   td_skip_custom_op(<target> <reason>)
 #       For a dependency only one sample needs: skips the sample with a warning
 #       when building all samples, or stops with an error when building it on
@@ -51,12 +56,48 @@
 #                             executable are all found relative to it.
 #   TD_USE_BUNDLED_OPENCV     Link the OpenCV that ships with TouchDesigner
 #                             (default ON). Turn OFF to use find_package(OpenCV).
-#   ONNXRUNTIME_ROOT          Root of an extracted ONNX Runtime package.
+#
+# Explicit dependency paths, for builds without a TouchDesigner installation
+# (e.g. TouchDesigner's own build). They replace the paths derived from
+# TD_INSTALLATION_PATH; the version checks still apply. Empty (the default) =
+# derive from TD_INSTALLATION_PATH. They come in pairs, so that headers and
+# libraries can't come from different builds: set both of a pair or neither
+# (on macOS, Python needs only TD_PYTHON_INCLUDE_DIR or TD_PYTHON_FRAMEWORK_DIR).
+# When one is left empty, configuring fills it in with what it found in
+# TD_INSTALLATION_PATH, so cmake-gui and ccmake show where each dependency
+# comes from. A value filled in this way keeps following TD_INSTALLATION_PATH;
+# editing it makes it explicit, and clearing it goes back to the install.
+# Configuring stops if only one of a pair is set, if one doesn't hold what it
+# should, or if a TD_PYTHON_* / TD_OPENCV_* variable is set that this file
+# doesn't know (e.g. a misspelt name), since it would otherwise be ignored.
+#
+#   TD_PYTHON_INCLUDE_DIR     Python header folders: the one with Python.h and
+#                             patchlevel.h, plus any other the headers need. If
+#                             none has pyconfig.h, a PC folder holding it inside
+#                             or next to that folder (CPython source tree) is
+#                             added automatically.
+#   TD_PYTHON_LIB_DIR         Windows: folder with the Python import library.
+#                             The library is picked to match the headers:
+#                             python<major><minor>.lib, or ...t.lib for the
+#                             free-threaded build (when pyconfig.h defines
+#                             Py_GIL_DISABLED, or TD_PYTHON_FREE_THREADED is
+#                             set below). Not used on macOS, where the plugin
+#                             resolves Python from TouchDesigner.
+#   TD_PYTHON_FRAMEWORK_DIR   macOS only: folder holding Python.framework (or the
+#                             framework itself), to take the headers from
+#                             instead of TouchDesigner.app. Not used on
+#                             Windows.
+#   TD_OPENCV_INCLUDE_DIR     Folder with opencv2/core/version.hpp.
+#   TD_OPENCV_LIB_DIR         Folder with OpenCV's import libraries
+#                             (opencv_core4110.lib) or, on macOS, its dylibs.
+#   ONNXRUNTIME_ROOT          Root of an extracted ONNX Runtime package. Only
+#                             created once a sample asks for ONNXRUNTIME.
 #   TD_EXECUTABLE             TouchDesigner executable used as the debugger target.
 #                             Empty (default) = derived from TD_INSTALLATION_PATH.
 #   TD_CUDA_ALLOW_UNSUPPORTED_COMPILER
 #                             Pass -allow-unsupported-compiler to nvcc (needed for
 #                             CUDA < 12.4 with newer Visual Studio 2022 toolsets).
+#                             Only created once td_enable_cuda() sets CUDA up.
 
 include_guard(GLOBAL)
 
@@ -172,8 +213,13 @@ endif()
 get_property(_td_install_reported GLOBAL PROPERTY _TD_INSTALL_REPORTED)
 if(NOT _td_install_reported AND (WIN32 OR APPLE))
 	set_property(GLOBAL PROPERTY _TD_INSTALL_REPORTED TRUE)
-	message(STATUS "TouchDesigner installation: ${TD_INSTALLATION_PATH}")
-	if(NOT IS_DIRECTORY "${TD_INSTALLATION_PATH}")
+	if(NOT TD_INSTALLATION_PATH)
+		# Set empty on purpose: everything comes from the explicit paths.
+		message(STATUS "TouchDesigner installation: none (TD_INSTALLATION_PATH is empty)")
+	else()
+		message(STATUS "TouchDesigner installation: ${TD_INSTALLATION_PATH}")
+	endif()
+	if(TD_INSTALLATION_PATH AND NOT IS_DIRECTORY "${TD_INSTALLATION_PATH}")
 		message(WARNING "TD_INSTALLATION_PATH '${TD_INSTALLATION_PATH}' does not exist. ${_td_installation_hint} Samples that use its bundled libraries or Python need it.")
 	endif()
 endif()
@@ -183,14 +229,115 @@ if(WIN32 OR APPLE)
 	option(TD_USE_BUNDLED_OPENCV "Link against the OpenCV bundled with TouchDesigner" ON)
 endif()
 
-if(WIN32)
-	set(ONNXRUNTIME_ROOT "C:/Program Files/onnxruntime" CACHE PATH
-		"Root folder of the ONNX Runtime package (contains include/ and lib/)")
-	option(TD_CUDA_ALLOW_UNSUPPORTED_COMPILER
-		"Pass -allow-unsupported-compiler to nvcc (CUDA < 12.4 with newer MSVC)" OFF)
+# ONNXRUNTIME_ROOT and TD_CUDA_ALLOW_UNSUPPORTED_COMPILER are created where
+# they are used (_td_find_onnxruntime, td_enable_cuda), so a project that
+# needs neither ONNX Runtime nor CUDA doesn't show them in cmake-gui.
+
+# ---- Explicit dependency paths (optional) ----------------------------------
+# For builds without a TouchDesigner installation; see the top of this file.
+set(_td_found_note "Empty or unchanged = found in TD_INSTALLATION_PATH and shown here; edit to override, clear to go back")
+set(TD_PYTHON_INCLUDE_DIR "" CACHE STRING
+	"Python header folder (Python.h, patchlevel.h). ${_td_found_note}")
+# Each platform shows only its own: the import library folder on Windows, the
+# framework folder on macOS. (Either is still accepted on the command line on
+# the other platform, where it is reported as not used.)
+if(NOT APPLE)
+	set(TD_PYTHON_LIB_DIR "" CACHE PATH
+		"Windows: folder with the Python import library (python311.lib). ${_td_found_note}")
 else()
-	set(ONNXRUNTIME_ROOT "" CACHE PATH
-		"Root folder of the ONNX Runtime package (contains include/ and lib/)")
+	set(TD_PYTHON_FRAMEWORK_DIR "" CACHE PATH
+		"macOS: folder holding Python.framework. ${_td_found_note}")
+endif()
+set(TD_OPENCV_INCLUDE_DIR "" CACHE PATH
+	"Folder with opencv2/core/version.hpp. ${_td_found_note}")
+set(TD_OPENCV_LIB_DIR "" CACHE PATH
+	"Folder with the OpenCV libraries. ${_td_found_note}")
+foreach(_td_var TD_PYTHON_INCLUDE_DIR TD_PYTHON_LIB_DIR TD_PYTHON_FRAMEWORK_DIR TD_OPENCV_INCLUDE_DIR TD_OPENCV_LIB_DIR)
+	if(${_td_var})
+		file(TO_CMAKE_PATH "${${_td_var}}" ${_td_var})
+	endif()
+endforeach()
+
+# Paths that are empty, or still hold exactly what an earlier configure filled
+# in (recorded in _TD_FOUND_<name>), are not explicit: they are found again in
+# TD_INSTALLATION_PATH on every configure, so they follow it when it changes.
+# They read as empty for the rest of configuring (a normal variable shadowing
+# the cache entry), and the cache entry is cleared here and filled in again by
+# _td_show_found() once the dependency is found. Anything else was set by the
+# user and is explicit.
+set(_td_found_vars "")
+foreach(_td_var TD_PYTHON_INCLUDE_DIR TD_PYTHON_LIB_DIR TD_PYTHON_FRAMEWORK_DIR TD_OPENCV_INCLUDE_DIR TD_OPENCV_LIB_DIR)
+	if(NOT DEFINED CACHE{${_td_var}})
+		# The other platform's entry, not created here.
+		continue()
+	endif()
+	if("${${_td_var}}" STREQUAL "" OR "${${_td_var}}" STREQUAL "$CACHE{_TD_FOUND_${_td_var}}")
+		set_property(CACHE ${_td_var} PROPERTY VALUE "")
+		set(${_td_var} "")
+		list(APPEND _td_found_vars ${_td_var})
+	endif()
+	unset(_TD_FOUND_${_td_var} CACHE)
+endforeach()
+set_property(GLOBAL PROPERTY _TD_FOUND_VARS ${_td_found_vars})
+
+# Internal: show <value>, found in TD_INSTALLATION_PATH, in the cache entry
+# <var> when the user left it empty, and record it as filled in.
+function(_td_show_found var value)
+	get_property(found_vars GLOBAL PROPERTY _TD_FOUND_VARS)
+	if(value AND var IN_LIST found_vars)
+		set_property(CACHE ${var} PROPERTY VALUE "${value}")
+		set(_TD_FOUND_${var} "${value}" CACHE INTERNAL "")
+	endif()
+endfunction()
+
+# CMake ignores a -D variable that nothing reads (it only lists it in a
+# warning at the end), so a misspelt or outdated name here would quietly
+# build against TD_INSTALLATION_PATH instead. Stop on any TD_PYTHON_* or
+# TD_OPENCV_* cache variable this file doesn't read.
+set(_td_dependency_vars TD_PYTHON_INCLUDE_DIR TD_PYTHON_LIB_DIR TD_PYTHON_FRAMEWORK_DIR
+	TD_OPENCV_INCLUDE_DIR TD_OPENCV_LIB_DIR)
+# Earlier and easily confused names: "<name>|<what to do instead>".
+set(_td_dependency_renamed
+	"TD_PYTHON_INCLUDE_DIRS|use TD_PYTHON_INCLUDE_DIR"
+	"TD_PYTHON_LIBRARY|use TD_PYTHON_LIB_DIR, set to the folder that holds the .lib"
+	"TD_PYTHON_LIBRARY_DIR|use TD_PYTHON_LIB_DIR"
+	"TD_PYTHON_FRAMEWORKS_DIR|use TD_PYTHON_FRAMEWORK_DIR"
+	"TD_OPENCV_INCLUDE_DIRS|use TD_OPENCV_INCLUDE_DIR"
+	"TD_OPENCV_LIBRARY_DIR|use TD_OPENCV_LIB_DIR"
+	"TD_OPENCV_LIB_SUFFIX|no longer needed: the suffix is read from OpenCV's headers"
+	"TD_PYTHON_VERSION|can't be set: it is fixed in this file for the series these plugins target"
+	"TD_PYTHON_FREE_THREADED|can't be set: it is fixed in this file for the series these plugins target"
+	"TD_OPENCV_MAJOR_VERSION|can't be set: it is fixed in this file for the series these plugins target")
+get_cmake_property(_td_cache_vars CACHE_VARIABLES)
+set(_td_unknown "")
+foreach(_td_var IN LISTS _td_cache_vars)
+	if(_td_var MATCHES "^TD_(PYTHON|OPENCV)_" AND NOT _td_var IN_LIST _td_dependency_vars)
+		get_property(_td_type CACHE ${_td_var} PROPERTY TYPE)
+		if(_td_type STREQUAL "INTERNAL")
+			continue()
+		endif()
+		set(_td_entry "  ${_td_var}")
+		foreach(_td_rename IN LISTS _td_dependency_renamed)
+			if(_td_rename MATCHES "^${_td_var}\\|(.*)$")
+				string(APPEND _td_entry ": ${CMAKE_MATCH_1}")
+			endif()
+		endforeach()
+		list(APPEND _td_unknown "${_td_entry}")
+	endif()
+endforeach()
+if(_td_unknown)
+	list(JOIN _td_unknown "\n" _td_unknown)
+	list(JOIN _td_dependency_vars ", " _td_known)
+	message(FATAL_ERROR "Unknown TouchDesigner dependency variables, which would be ignored:\n${_td_unknown}\n"
+		"The explicit dependency paths are: ${_td_known} (and TD_USE_BUNDLED_OPENCV). "
+		"Take the others off the command line, then configure with --fresh (or remove them with -U<name>).")
+endif()
+
+# Set, but not used on this platform: say so rather than ignore it.
+if(WIN32 AND TD_PYTHON_FRAMEWORK_DIR)
+	message(STATUS "TD_PYTHON_FRAMEWORK_DIR is for macOS builds; not used on Windows.")
+elseif(APPLE AND TD_PYTHON_LIB_DIR)
+	message(STATUS "TD_PYTHON_LIB_DIR is for Windows builds; not used on macOS, where plugins resolve Python from TouchDesigner.")
 endif()
 
 if(APPLE)
@@ -269,6 +416,10 @@ macro(td_enable_cuda)
 		endif()
 		set(TD_CUDA_ERROR "CUDA ${TD_CUDA_MAJOR_VERSION}, which TouchDesigner ${TD_BUILD_SERIES} series builds use, doesn't support Visual Studio 2026, but this build uses ${_td_cuda_vs_found}. Build the CUDA samples with Visual Studio 2022: configure a fresh build folder with -G \"Visual Studio 17 2022\", or use Ninja from a Visual Studio 2022 developer prompt.")
 	else()
+		# Created here, where CUDA is actually set up, rather than for every
+		# project (td_add_custom_op reads it too, for CUDA samples).
+		option(TD_CUDA_ALLOW_UNSUPPORTED_COMPILER
+			"Pass -allow-unsupported-compiler to nvcc (CUDA < 12.4 with newer MSVC)" OFF)
 		# check_language() caches CMAKE_CUDA_COMPILER, so it only does work on
 		# the first configure. enable_language() below must still run on every
 		# configure: a language enabled in an earlier run is not remembered, and
@@ -373,28 +524,58 @@ function(_td_find_opencv prefix)
 
 	# Prefer the OpenCV that ships with TouchDesigner, so the plugin is built
 	# against the same headers and libraries TouchDesigner loads at runtime.
-	if((WIN32 OR APPLE) AND TD_USE_BUNDLED_OPENCV)
+	if(NOT TD_USE_BUNDLED_OPENCV AND (TD_OPENCV_INCLUDE_DIR OR TD_OPENCV_LIB_DIR))
+		# The explicit paths stand in for TouchDesigner's OpenCV; don't let
+		# find_package() quietly pick another one instead.
+		set(no_fallback TRUE)
+		set(error "TD_OPENCV_INCLUDE_DIR / TD_OPENCV_LIB_DIR are set, but TD_USE_BUNDLED_OPENCV is OFF, which would ignore them. Turn TD_USE_BUNDLED_OPENCV on, or clear them and set OpenCV_DIR. ")
+	elseif((WIN32 OR APPLE) AND TD_USE_BUNDLED_OPENCV)
 		# Headers: <3rdParty>/opencv/include on Windows, .../include/opencv<N> on
 		# macOS. Look at every opencv<N> folder, so an install with another major
 		# version is reported as such rather than as missing.
+		# TD_OPENCV_INCLUDE_DIR / TD_OPENCV_LIB_DIR replace these when set.
 		set(cv_inc "")
-		file(GLOB cv_inc_versioned LIST_DIRECTORIES true "${TD_3RDPARTY_PATH}/opencv/include/opencv[0-9]*")
-		list(SORT cv_inc_versioned COMPARE NATURAL ORDER DESCENDING)
-		foreach(dir "${TD_3RDPARTY_PATH}/opencv/include/opencv${TD_OPENCV_MAJOR_VERSION}"
-				${cv_inc_versioned}
-				"${TD_3RDPARTY_PATH}/opencv/include")
-			if(EXISTS "${dir}/opencv2/core/version.hpp")
-				set(cv_inc "${dir}")
-				break()
+		if(TD_OPENCV_INCLUDE_DIR)
+			if(EXISTS "${TD_OPENCV_INCLUDE_DIR}/opencv2/core/version.hpp")
+				set(cv_inc "${TD_OPENCV_INCLUDE_DIR}")
 			endif()
-		endforeach()
-		if(WIN32)
+		else()
+			file(GLOB cv_inc_versioned LIST_DIRECTORIES true "${TD_3RDPARTY_PATH}/opencv/include/opencv[0-9]*")
+			list(SORT cv_inc_versioned COMPARE NATURAL ORDER DESCENDING)
+			foreach(dir "${TD_3RDPARTY_PATH}/opencv/include/opencv${TD_OPENCV_MAJOR_VERSION}"
+					${cv_inc_versioned}
+					"${TD_3RDPARTY_PATH}/opencv/include")
+				if(EXISTS "${dir}/opencv2/core/version.hpp")
+					set(cv_inc "${dir}")
+					break()
+				endif()
+			endforeach()
+		endif()
+		if(TD_OPENCV_LIB_DIR)
+			set(cv_lib "${TD_OPENCV_LIB_DIR}")
+		elseif(WIN32)
 			set(cv_lib "${TD_3RDPARTY_PATH}/opencv/lib/Win64")
 		else()
 			set(cv_lib "${TD_FRAMEWORKS_PATH}")
 		endif()
 
-		if(cv_inc AND IS_DIRECTORY "${cv_lib}")
+		if(TD_OPENCV_INCLUDE_DIR AND NOT TD_OPENCV_LIB_DIR)
+			# Half of the pair: never combine explicit headers with libraries
+			# from the installation, or the other way round.
+			set(no_fallback TRUE)
+			set(error "TD_OPENCV_INCLUDE_DIR is set to '${TD_OPENCV_INCLUDE_DIR}', but TD_OPENCV_LIB_DIR is not. Set TD_OPENCV_LIB_DIR to the matching libraries, or clear TD_OPENCV_INCLUDE_DIR to use the OpenCV in TD_INSTALLATION_PATH. ")
+		elseif(TD_OPENCV_LIB_DIR AND NOT TD_OPENCV_INCLUDE_DIR)
+			set(no_fallback TRUE)
+			set(error "TD_OPENCV_LIB_DIR is set to '${TD_OPENCV_LIB_DIR}', but TD_OPENCV_INCLUDE_DIR is not. Set TD_OPENCV_INCLUDE_DIR to the matching headers, or clear TD_OPENCV_LIB_DIR to use the OpenCV in TD_INSTALLATION_PATH. ")
+		elseif(TD_OPENCV_INCLUDE_DIR AND NOT cv_inc)
+			# Set explicitly but wrong: say so, rather than falling back to
+			# another OpenCV.
+			set(no_fallback TRUE)
+			set(error "TD_OPENCV_INCLUDE_DIR is set to '${TD_OPENCV_INCLUDE_DIR}', which has no opencv2/core/version.hpp. ")
+		elseif(TD_OPENCV_LIB_DIR AND NOT IS_DIRECTORY "${cv_lib}")
+			set(no_fallback TRUE)
+			set(error "TD_OPENCV_LIB_DIR is set to '${TD_OPENCV_LIB_DIR}', which is not a folder. ")
+		elseif(cv_inc AND IS_DIRECTORY "${cv_lib}")
 			_td_read_opencv_version("${cv_inc}" cv_version)
 			list(JOIN cv_version "." cv_version_string)
 			if(NOT cv_version)
@@ -470,6 +651,11 @@ function(_td_find_opencv prefix)
 		endif()
 	endif()
 
+	if(found AND bundled)
+		_td_show_found(TD_OPENCV_INCLUDE_DIR "${cv_inc}")
+		_td_show_found(TD_OPENCV_LIB_DIR "${cv_lib}")
+	endif()
+
 	set(${prefix}_FOUND ${found} PARENT_SCOPE)
 	set(${prefix}_BUNDLED ${bundled} PARENT_SCOPE)
 	set(${prefix}_INCLUDE_DIRS "${includes}" PARENT_SCOPE)
@@ -505,7 +691,21 @@ function(_td_find_python prefix)
 	# (Windows only).
 	set(inc_candidates "")
 	set(lib_dirs_for "")
-	if(WIN32)
+	if(WIN32 AND TD_PYTHON_LIB_DIR AND NOT TD_PYTHON_INCLUDE_DIR)
+		# Half of the pair: never combine an explicit library with headers
+		# from the installation. No candidates, so nothing is found.
+		set(error "TD_PYTHON_LIB_DIR is set to '${TD_PYTHON_LIB_DIR}', but TD_PYTHON_INCLUDE_DIR is not. Set TD_PYTHON_INCLUDE_DIR to the matching headers, or clear TD_PYTHON_LIB_DIR to use the Python in TD_INSTALLATION_PATH.")
+	elseif(APPLE AND TD_PYTHON_INCLUDE_DIR AND TD_PYTHON_FRAMEWORK_DIR
+			AND NOT IS_DIRECTORY "${TD_PYTHON_FRAMEWORK_DIR}/Python.framework"
+			AND NOT TD_PYTHON_FRAMEWORK_DIR MATCHES "/Python\\.framework$")
+		# Both given: the headers come from TD_PYTHON_INCLUDE_DIR, but a
+		# framework folder that holds no framework is still a mistake.
+		set(error "TD_PYTHON_FRAMEWORK_DIR is set to '${TD_PYTHON_FRAMEWORK_DIR}', which has no Python.framework.")
+	elseif(TD_PYTHON_INCLUDE_DIR AND (WIN32 OR APPLE))
+		# Given explicitly: no import library folder goes with them, so on
+		# Windows TD_PYTHON_LIB_DIR is needed too (checked below).
+		set(inc_candidates ${TD_PYTHON_INCLUDE_DIR})
+	elseif(WIN32)
 		# 2026 series layout.
 		list(APPEND inc_candidates "${TD_INSTALLATION_PATH}/bin/include")
 		list(APPEND lib_dirs_for "${TD_INSTALLATION_PATH}/bin/libs")
@@ -513,7 +713,13 @@ function(_td_find_python prefix)
 		list(APPEND inc_candidates "${TD_3RDPARTY_PATH}/Python/Include")
 		list(APPEND lib_dirs_for "${TD_3RDPARTY_PATH}/Python/lib/x64")
 	elseif(APPLE)
-		set(framework "${TD_FRAMEWORKS_PATH}/Python.framework")
+		if(TD_PYTHON_FRAMEWORK_DIR MATCHES "/Python\\.framework$")
+			set(framework "${TD_PYTHON_FRAMEWORK_DIR}")
+		elseif(TD_PYTHON_FRAMEWORK_DIR)
+			set(framework "${TD_PYTHON_FRAMEWORK_DIR}/Python.framework")
+		else()
+			set(framework "${TD_FRAMEWORKS_PATH}/Python.framework")
+		endif()
 		# Headers is a symlink to Versions/Current/Headers in a standard framework;
 		# also look in the version folders directly in case it is missing.
 		file(GLOB versioned_incs LIST_DIRECTORIES true "${framework}/Versions/*/include/python3*")
@@ -554,8 +760,12 @@ function(_td_find_python prefix)
 			set(version "${major}.${minor}")
 		endif()
 	elseif(NOT error)
-		if(WIN32)
+		if(TD_PYTHON_INCLUDE_DIR)
+			set(error "TD_PYTHON_INCLUDE_DIR is set to '${TD_PYTHON_INCLUDE_DIR}', but none of its folders has both Python.h and patchlevel.h.")
+		elseif(WIN32)
 			set(error "TouchDesigner's Python headers were not found in '${TD_INSTALLATION_PATH}/bin/include' or '${TD_3RDPARTY_PATH}/Python/Include'. ${_td_installation_hint}")
+		elseif(TD_PYTHON_FRAMEWORK_DIR)
+			set(error "TD_PYTHON_FRAMEWORK_DIR is set to '${TD_PYTHON_FRAMEWORK_DIR}', but '${framework}' has no Python headers.")
 		else()
 			set(error "TouchDesigner's Python.framework was not found in '${TD_FRAMEWORKS_PATH}'. ${_td_installation_hint}")
 		endif()
@@ -565,7 +775,29 @@ function(_td_find_python prefix)
 	# tree, so that folder is needed on the include path as well. (2026 series
 	# builds have it next to Python.h.)
 	set(extra_incs "")
-	if(version AND WIN32 AND inc STREQUAL "${TD_3RDPARTY_PATH}/Python/Include")
+	if(version AND TD_PYTHON_INCLUDE_DIR)
+		# Given explicitly: all the listed folders, plus the PC folder holding
+		# pyconfig.h if none of them has it: <inc>/PC as TouchDesigner 2025
+		# series installs ship it, or <inc>/../PC as in a CPython source tree.
+		set(extra_incs ${TD_PYTHON_INCLUDE_DIR})
+		list(REMOVE_ITEM extra_incs "${inc}")
+		set(has_pyconfig FALSE)
+		foreach(dir IN ITEMS "${inc}" ${extra_incs})
+			if(EXISTS "${dir}/pyconfig.h")
+				set(has_pyconfig TRUE)
+			endif()
+		endforeach()
+		get_filename_component(inc_parent "${inc}" DIRECTORY)
+		if(has_pyconfig)
+		elseif(EXISTS "${inc}/PC/pyconfig.h")
+			list(APPEND extra_incs "${inc}/PC")
+		elseif(EXISTS "${inc_parent}/PC/pyconfig.h")
+			list(APPEND extra_incs "${inc_parent}/PC")
+		else()
+			set(error "pyconfig.h was not found in TD_PYTHON_INCLUDE_DIR ('${TD_PYTHON_INCLUDE_DIR}'), '${inc}/PC' or '${inc_parent}/PC'. Add the folder that has it to TD_PYTHON_INCLUDE_DIR.")
+			set(version "")
+		endif()
+	elseif(version AND WIN32 AND inc STREQUAL "${TD_3RDPARTY_PATH}/Python/Include")
 		if(EXISTS "${inc}/PC/pyconfig.h")
 			list(APPEND extra_incs "${inc}/PC")
 		else()
@@ -574,7 +806,65 @@ function(_td_find_python prefix)
 		endif()
 	endif()
 
-	if(version AND WIN32)
+	if(version AND WIN32 AND TD_PYTHON_LIB_DIR)
+		# Given explicitly: pick the import library that matches the headers.
+		# Their version gives python<major><minor>; whether it is the
+		# free-threaded build (...t.lib) comes from pyconfig.h when it says so
+		# (CPython 3.13+ builds generate it with Py_GIL_DISABLED), and
+		# otherwise from TD_PYTHON_FREE_THREADED, the Python these plugins
+		# target. Never the _d debug library: TouchDesigner's Python is a
+		# release build.
+		set(want_t "${TD_PYTHON_FREE_THREADED}")
+		foreach(dir IN ITEMS "${inc}" ${extra_incs})
+			if(EXISTS "${dir}/pyconfig.h")
+				file(STRINGS "${dir}/pyconfig.h" gil REGEX "^#define[ \t]+Py_GIL_DISABLED[ \t]+1")
+				if(gil)
+					set(want_t TRUE)
+				endif()
+			endif()
+		endforeach()
+		# The other variant is tried second, so that a folder holding only it
+		# is reported below as the wrong Python rather than as no library.
+		if(want_t)
+			set(names "python${major}${minor}t" "python${major}${minor}")
+		else()
+			set(names "python${major}${minor}" "python${major}${minor}t")
+		endif()
+		set(lib "")
+		if(IS_DIRECTORY "${TD_PYTHON_LIB_DIR}")
+			foreach(name IN LISTS names)
+				if(EXISTS "${TD_PYTHON_LIB_DIR}/${name}.lib")
+					set(lib "${TD_PYTHON_LIB_DIR}/${name}.lib")
+					if(name MATCHES "t$")
+						set(free_threaded TRUE)
+					endif()
+					break()
+				endif()
+			endforeach()
+		endif()
+		if(NOT IS_DIRECTORY "${TD_PYTHON_LIB_DIR}")
+			set(error "TD_PYTHON_LIB_DIR is set to '${TD_PYTHON_LIB_DIR}', which is not a folder.")
+		elseif(NOT lib)
+			file(GLOB present RELATIVE "${TD_PYTHON_LIB_DIR}" "${TD_PYTHON_LIB_DIR}/python*.lib")
+			if(present)
+				list(JOIN present ", " present)
+				set(present " It has: ${present}.")
+			endif()
+			list(GET names 0 expected)
+			set(error "TD_PYTHON_LIB_DIR ('${TD_PYTHON_LIB_DIR}') has no ${expected}.lib to match the Python ${version} headers in TD_PYTHON_INCLUDE_DIR.${present}")
+		else()
+			set(found TRUE)
+			set(includes "${inc}" ${extra_incs})
+			set(libs "${lib}")
+			set(lib_dirs "${TD_PYTHON_LIB_DIR}")
+			list(APPEND defs Py_NO_LINK_LIB)
+			if(free_threaded)
+				list(APPEND defs Py_GIL_DISABLED=1)
+			endif()
+		endif()
+	elseif(version AND WIN32 AND NOT lib_dir)
+		set(error "TD_PYTHON_INCLUDE_DIR is set to '${TD_PYTHON_INCLUDE_DIR}', but TD_PYTHON_LIB_DIR is not. Set TD_PYTHON_LIB_DIR to the folder with the matching import library (python${major}${minor}.lib), or clear TD_PYTHON_INCLUDE_DIR to use the Python in TD_INSTALLATION_PATH.")
+	elseif(version AND WIN32)
 		# Windows' pyconfig.h is shared between the regular and free-threaded
 		# builds, so which one TouchDesigner uses is told by the interpreter DLL
 		# it ships (python314t.dll vs python314.dll), with the import library of
@@ -644,7 +934,25 @@ function(_td_find_python prefix)
 		endif()
 		if(NOT found_label STREQUAL expected_label)
 			set(found FALSE)
-			set(error "TouchDesigner in '${TD_INSTALLATION_PATH}' ships Python ${found_label}, but these samples are looking for Python ${expected_label}, which ships with TouchDesigner ${TD_BUILD_SERIES} series builds. ${_td_installation_hint}")
+			if(TD_PYTHON_INCLUDE_DIR OR TD_PYTHON_LIB_DIR OR (APPLE AND TD_PYTHON_FRAMEWORK_DIR))
+				set(py_from "The Python given by TD_PYTHON_INCLUDE_DIR / TD_PYTHON_LIB_DIR / TD_PYTHON_FRAMEWORK_DIR is")
+				set(py_hint "Point TD_PYTHON_INCLUDE_DIR and TD_PYTHON_LIB_DIR at a Python ${expected_label} build.")
+			else()
+				set(py_from "TouchDesigner in '${TD_INSTALLATION_PATH}' ships")
+				set(py_hint "${_td_installation_hint}")
+			endif()
+			set(error "${py_from} Python ${found_label}, but these samples are looking for Python ${expected_label}, which ships with TouchDesigner ${TD_BUILD_SERIES} series builds. ${py_hint}")
+		endif()
+	endif()
+
+	if(found)
+		_td_show_found(TD_PYTHON_INCLUDE_DIR "${inc}")
+		if(WIN32)
+			get_filename_component(found_lib_dir "${libs}" DIRECTORY)
+			_td_show_found(TD_PYTHON_LIB_DIR "${found_lib_dir}")
+		elseif(APPLE AND framework)
+			get_filename_component(found_framework_dir "${framework}" DIRECTORY)
+			_td_show_found(TD_PYTHON_FRAMEWORK_DIR "${found_framework_dir}")
 		endif()
 	endif()
 
@@ -662,6 +970,13 @@ endfunction()
 # Internal: locate the ONNX Runtime C API.
 # ----------------------------------------------------------------------------
 function(_td_find_onnxruntime prefix)
+	if(WIN32)
+		set(ONNXRUNTIME_ROOT "C:/Program Files/onnxruntime" CACHE PATH
+			"Root folder of the ONNX Runtime package (contains include/ and lib/)")
+	else()
+		set(ONNXRUNTIME_ROOT "" CACHE PATH
+			"Root folder of the ONNX Runtime package (contains include/ and lib/)")
+	endif()
 	set(hints "${ONNXRUNTIME_ROOT}")
 	find_path(ONNXRUNTIME_INCLUDE_DIR onnxruntime_c_api.h
 		HINTS ${hints}
@@ -729,6 +1044,29 @@ function(_td_group_sources)
 			source_group("${group}" FILES ${files})
 		endif()
 	endforeach()
+endfunction()
+
+# ----------------------------------------------------------------------------
+# td_add_opencv_library(<target> COMPONENTS <modules...>)
+#
+# An INTERFACE library with TouchDesigner's OpenCV, found exactly as
+# for td_add_custom_op(), for static libraries and tests that share code with
+# the plugins. Configuring stops with the reason if it isn't found.
+# ----------------------------------------------------------------------------
+function(td_add_opencv_library target)
+	cmake_parse_arguments(PARSE_ARGV 1 ARG "" "" "COMPONENTS")
+	if(NOT ARG_COMPONENTS)
+		message(FATAL_ERROR "td_add_opencv_library(${target}): COMPONENTS is required")
+	endif()
+	_td_find_opencv(cv ${ARG_COMPONENTS})
+	if(NOT cv_FOUND)
+		message(FATAL_ERROR "${target}: OpenCV: ${cv_ERROR}")
+	endif()
+	add_library(${target} INTERFACE)
+	target_include_directories(${target} INTERFACE ${cv_INCLUDE_DIRS})
+	target_link_libraries(${target} INTERFACE ${cv_LIBRARIES})
+	set(TD_OPENCV_VERSION "${cv_VERSION}" PARENT_SCOPE)
+	message(STATUS "OpenCV ${cv_VERSION}: ${cv_INCLUDE_DIRS}")
 endfunction()
 
 # ----------------------------------------------------------------------------
@@ -823,7 +1161,9 @@ function(td_add_custom_op target)
 	# Report what the sample is built against.
 	set(notes "")
 	if(ARG_OPENCV_COMPONENTS)
-		if(cv_BUNDLED)
+		if(cv_BUNDLED AND (TD_OPENCV_INCLUDE_DIR OR TD_OPENCV_LIB_DIR))
+			list(APPEND notes "OpenCV ${cv_VERSION} from TD_OPENCV_INCLUDE_DIR/TD_OPENCV_LIB_DIR")
+		elseif(cv_BUNDLED)
 			list(APPEND notes "OpenCV ${cv_VERSION} from TouchDesigner")
 		else()
 			list(APPEND notes "OpenCV ${cv_VERSION}")
@@ -831,9 +1171,16 @@ function(td_add_custom_op target)
 	endif()
 	if(ARG_PYTHON)
 		if(py_FREE_THREADED)
-			list(APPEND notes "Python ${py_VERSION}t from TouchDesigner")
+			set(py_label "Python ${py_VERSION}t")
 		else()
-			list(APPEND notes "Python ${py_VERSION} from TouchDesigner")
+			set(py_label "Python ${py_VERSION}")
+		endif()
+		if(TD_PYTHON_INCLUDE_DIR OR TD_PYTHON_LIB_DIR)
+			list(APPEND notes "${py_label} from TD_PYTHON_INCLUDE_DIR/TD_PYTHON_LIB_DIR")
+		elseif(APPLE AND TD_PYTHON_FRAMEWORK_DIR)
+			list(APPEND notes "${py_label} from TD_PYTHON_FRAMEWORK_DIR")
+		else()
+			list(APPEND notes "${py_label} from TouchDesigner")
 		endif()
 	endif()
 	if(notes)

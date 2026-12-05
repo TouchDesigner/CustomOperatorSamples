@@ -21,6 +21,7 @@ A few basic examples can be found in the Samples/CPlusPlus folder of the TouchDe
   * [Building all samples](#building-all-samples)
   * [Building a single sample](#building-a-single-sample)
   * [CMake options](#cmake-options)
+  * [Building without a TouchDesigner installation](#building-without-a-touchdesigner-installation)
   * [Adding your own operator](#adding-your-own-operator)
 * [Compiling OpenCV with CUDA support](#Compiling-OpenCV-with-CUDA-support)
   * [Prerequisites](#Prerequisites)
@@ -122,13 +123,13 @@ An operator that uses Python's C API is built against the Python that ships with
 
 These samples require Python 3.11, the Python that the TouchDesigner builds they target ship; configuring stops with a message if the installation has another Python, which usually means `TD_INSTALLATION_PATH` points at a different TouchDesigner series. The required version is set by `TD_PYTHON_VERSION` and `TD_PYTHON_FREE_THREADED` in `cmake/TouchDesignerCustomOP.cmake`.
 
-On Windows these operators always use the release C runtime, because the debug runtime would make Python's `pyconfig.h` switch to a debug build of Python. The Python version found is shown in the configure output, e.g. `Adding CHOP sample: BasicGeneratorCHOP (Python 3.11 from TouchDesigner)`.
+On Windows these operators always use the release C runtime, because the debug runtime would make Python's `pyconfig.h` switch to a debug build of Python. The Python version found is shown in the configure output, e.g. `Adding CHOP sample: BasicGeneratorCHOP (Python 3.11 from TouchDesigner)`, and the folders it came from are filled in as `TD_PYTHON_INCLUDE_DIR` and `TD_PYTHON_LIB_DIR` (`TD_PYTHON_FRAMEWORK_DIR` on macOS) in the CMake cache. To build against another copy of the same Python, set those instead; see [Building without a TouchDesigner installation](#building-without-a-touchdesigner-installation).
 
 ### Referencing OpenCV libraries
 
 _Some projects make use of various OpenCV modules._
 
-The samples are written for **OpenCV 4** and are compiled against the OpenCV that ships with the TouchDesigner build you point CMake at, so the plugins use the same headers and libraries TouchDesigner loads. When configuring, CMake reads the OpenCV version from that install's `opencv2/core/version.hpp` and stops with a message if it isn't OpenCV 4.x. The version is shown next to each OpenCV sample in the configure output, e.g. `Adding TOP sample: ContoursTOP (OpenCV 4.11.0 from TouchDesigner)`.
+The samples are written for **OpenCV 4** and are compiled against the OpenCV that ships with the TouchDesigner build you point CMake at, so the plugins use the same headers and libraries TouchDesigner loads. When configuring, CMake reads the OpenCV version from that install's `opencv2/core/version.hpp` and stops with a message if it isn't OpenCV 4.x. The version is shown next to each OpenCV sample in the configure output, e.g. `Adding TOP sample: ContoursTOP (OpenCV 4.11.0 from TouchDesigner)`, and the folders it came from are filled in as `TD_OPENCV_INCLUDE_DIR` and `TD_OPENCV_LIB_DIR` in the CMake cache. To build against another copy of the same OpenCV, set those instead; see [Building without a TouchDesigner installation](#building-without-a-touchdesigner-installation).
 
 These samples are for the **TouchDesigner 2025 series**. They find everything they use from TouchDesigner's installation through one CMake variable, **TD_INSTALLATION_PATH**, which points at the root of the install of the latest 2025 series build. If TouchDesigner is installed in its default location you don't need to set it:
 
@@ -298,12 +299,42 @@ Visual Studio and Xcode are set up to launch TouchDesigner (with `TOUCH_TEXT_CON
 | `TD_PLUGIN_OUTPUT_DIR` | `<build folder>/plugins` | Folder the built plugins are written to. |
 | `CMAKE_INSTALL_PREFIX` | TouchDesigner's Plugins folder | Where `cmake --install` copies the plugins (see [Installing into TouchDesigner](#installing-into-touchdesigner)). |
 | `TD_INSTALLATION_PATH` | `C:/Program Files/Derivative/TouchDesigner` (Windows), `/Applications/TouchDesigner.app` (macOS) | Root of the TouchDesigner installation. Its bundled OpenCV and the debugger executable are found relative to it. |
+| `TD_PYTHON_INCLUDE_DIR`, `TD_PYTHON_LIB_DIR` (Windows), `TD_PYTHON_FRAMEWORK_DIR` (macOS) | found in `TD_INSTALLATION_PATH` | Where TouchDesigner's Python headers and import library are (see [Building without a TouchDesigner installation](#building-without-a-touchdesigner-installation)). |
+| `TD_OPENCV_INCLUDE_DIR`, `TD_OPENCV_LIB_DIR` | found in `TD_INSTALLATION_PATH` | Where TouchDesigner's OpenCV headers and libraries are (see the same section). |
 | `TD_USE_BUNDLED_OPENCV` | `ON` | Link TouchDesigner's OpenCV. `OFF` uses `find_package(OpenCV)` / `OpenCV_DIR`. |
-| `ONNXRUNTIME_ROOT` | `C:/Program Files/onnxruntime` | Location of the extracted ONNX Runtime package (see [Installing the ONNX Runtime](#installing-the-onnx-runtime-windows-only)). |
+| `ONNXRUNTIME_ROOT` | `C:/Program Files/onnxruntime` | Location of the extracted ONNX Runtime package (see [Installing the ONNX Runtime](#installing-the-onnx-runtime-windows-only)). Only appears once an operator that uses ONNX Runtime is configured. |
 | `CMAKE_CUDA_ARCHITECTURES` | see [above](#Specifying-the-Nvidia-GPUs-to-generate-Code-for) | GPU architectures for the CUDA samples. |
-| `TD_CUDA_ALLOW_UNSUPPORTED_COMPILER` | `OFF` | Windows: allow CUDA < 12.4 with newer Visual Studio toolsets. |
+| `TD_CUDA_ALLOW_UNSUPPORTED_COMPILER` | `OFF` | Windows: allow CUDA < 12.4 with newer Visual Studio toolsets. Only appears once CUDA is set up. |
 | `TD_EXECUTABLE` | _empty_ (TouchDesigner in `TD_INSTALLATION_PATH`) | Program launched when debugging from Visual Studio / Xcode. |
 | `CMAKE_OSX_DEPLOYMENT_TARGET` | `12.0` | macOS: oldest macOS version the plugins run on. |
+
+### Building without a TouchDesigner installation
+
+By default Python and OpenCV come from the TouchDesigner installation in `TD_INSTALLATION_PATH`. A build that has them somewhere else, such as one without a TouchDesigner installation, can point at them directly:
+
+| Variable | Folder |
+| --- | --- |
+| `TD_PYTHON_INCLUDE_DIR` | Python's headers: the folder with `Python.h` and `patchlevel.h`. If it doesn't have `pyconfig.h`, a `PC` folder holding it, inside this folder or next to it as in a CPython source tree, is added automatically. Other folders the headers need can be listed after it. |
+| `TD_PYTHON_LIB_DIR` | Windows: the folder with Python's import library. The library that matches the headers is picked from it: `python311.lib` for Python 3.11 headers, or `python311t.lib` for a free-threaded Python (when `pyconfig.h` defines `Py_GIL_DISABLED`, or the samples target one). Never the `_d` debug library. |
+| `TD_PYTHON_FRAMEWORK_DIR` | macOS: the folder holding `Python.framework` (or the framework itself), to take the headers from instead of TouchDesigner.app. |
+| `TD_OPENCV_INCLUDE_DIR` | The folder with `opencv2/core/version.hpp`. |
+| `TD_OPENCV_LIB_DIR` | The folder with OpenCV's libraries: the import libraries (`opencv_core4110.lib`) on Windows, the `.dylib`s on macOS. The ones matching the headers' version are linked. |
+
+```bash
+cmake -S . -B build -DTD_INSTALLATION_PATH= \
+  -DTD_PYTHON_INCLUDE_DIR=C:/python/Include -DTD_PYTHON_LIB_DIR=C:/python/PCbuild/amd64 \
+  -DTD_OPENCV_INCLUDE_DIR=C:/opencv/include -DTD_OPENCV_LIB_DIR=C:/opencv/x64/vc17/lib
+```
+
+* Use forward slashes in these paths. Backslashes are removed by most shells unless the path is quoted, and `C:\dev\python` then reaches CMake as `C:devpython`, a path relative to the current folder.
+* The version checks still apply: the samples need Python 3.11 and OpenCV 4.x, as the TouchDesigner 2025 series ships them.
+* Set `TD_INSTALLATION_PATH` empty, as above, when there is no installation at all.
+* The paths come in pairs, so that headers and libraries can't come from different builds: set both Python paths or neither, and both OpenCV paths or neither. (On macOS, Python needs only `TD_PYTHON_INCLUDE_DIR` or `TD_PYTHON_FRAMEWORK_DIR`.) Configuring stops if only one of a pair is set, or if a path doesn't hold what it should.
+* Configuring also stops on any other `TD_PYTHON_*` or `TD_OPENCV_*` variable, such as a misspelt name, which CMake would otherwise ignore and so build against the installation instead.
+* The OpenCV paths are for TouchDesigner's OpenCV, so they can't be combined with `TD_USE_BUNDLED_OPENCV=OFF`.
+* Paths left empty are filled in with what was found in `TD_INSTALLATION_PATH`, so `cmake-gui` and `ccmake` show where everything comes from. A value filled in this way keeps following `TD_INSTALLATION_PATH` when it changes; editing it makes it explicit, and clearing it goes back to the installation.
+
+The configure output says where each was taken from, e.g. `Adding CHOP sample: BasicGeneratorCHOP (Python 3.11 from TD_PYTHON_INCLUDE_DIR/TD_PYTHON_LIB_DIR)`.
 
 ### Adding your own operator
 
@@ -336,6 +367,8 @@ td_add_custom_op(MyFilterTOP
 ```
 
 To include it in the all-samples build, add an `add_subdirectory()` line for it to the root `CMakeLists.txt`.
+
+Code shared with the operator in a static library, or its tests, can use the same OpenCV through `td_add_opencv_library(<target> COMPONENTS <modules...>)`, which makes an `INTERFACE` library to link to.
 
 On Windows the operators are compiled with the Unicode character set (`UNICODE`/`_UNICODE`), as the original Visual Studio projects were, and on macOS for macOS 12.0 or newer (`CMAKE_OSX_DEPLOYMENT_TARGET`). If an operator's `CPlusPlus_Common.h` imports `<Metal/Metal.h>`, as newer TouchDesigner headers do, its sources are compiled as Objective-C++ on macOS and linked with the Foundation and Metal frameworks automatically.
 
