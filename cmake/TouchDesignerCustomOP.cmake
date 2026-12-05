@@ -62,7 +62,7 @@
 # TD_INSTALLATION_PATH; the version checks still apply. Empty (the default) =
 # derive from TD_INSTALLATION_PATH. They come in pairs, so that headers and
 # libraries can't come from different builds: set both of a pair or neither
-# (on macOS, Python needs only TD_PYTHON_INCLUDE_DIR or TD_PYTHON_FRAMEWORK_DIR).
+# (Python's pair is Windows only: on macOS it comes from TD_PYTHON_FRAMEWORK_DIR).
 # When one is left empty, configuring fills it in with what it found in
 # TD_INSTALLATION_PATH, so cmake-gui and ccmake show where each dependency
 # comes from. A value filled in this way keeps following TD_INSTALLATION_PATH;
@@ -71,8 +71,9 @@
 # should, or if a TD_PYTHON_* / TD_OPENCV_* variable is set that this file
 # doesn't know (e.g. a misspelt name), since it would otherwise be ignored.
 #
-#   TD_PYTHON_INCLUDE_DIR     Python header folders: the one with Python.h and
-#                             patchlevel.h, plus any other the headers need. If
+#   TD_PYTHON_INCLUDE_DIR     Windows: Python header folders, the one with
+#                             Python.h and patchlevel.h, plus any other the
+#                             headers need. Not used on macOS. If
 #                             none has pyconfig.h, a PC folder holding it inside
 #                             or next to that folder (CPython source tree) is
 #                             added automatically.
@@ -83,10 +84,10 @@
 #                             Py_GIL_DISABLED, or TD_PYTHON_FREE_THREADED is
 #                             set below). Not used on macOS, where the plugin
 #                             resolves Python from TouchDesigner.
-#   TD_PYTHON_FRAMEWORK_DIR   macOS only: folder holding Python.framework (or the
-#                             framework itself), to take the headers from
-#                             instead of TouchDesigner.app. Not used on
-#                             Windows.
+#   TD_PYTHON_FRAMEWORK_DIR   macOS: folder holding Python.framework (or the
+#                             framework itself). The headers, pyconfig.h
+#                             included, come from the framework, instead of
+#                             from TouchDesigner.app's. Not used on Windows.
 #   TD_OPENCV_INCLUDE_DIR     Folder with opencv2/core/version.hpp.
 #   TD_OPENCV_LIB_DIR         Folder with OpenCV's import libraries
 #                             (opencv_core4110.lib) or, on macOS, its dylibs.
@@ -236,12 +237,12 @@ endif()
 # ---- Explicit dependency paths (optional) ----------------------------------
 # For builds without a TouchDesigner installation; see the top of this file.
 set(_td_found_note "Empty or unchanged = found in TD_INSTALLATION_PATH and shown here; edit to override, clear to go back")
-set(TD_PYTHON_INCLUDE_DIR "" CACHE STRING
-	"Python header folder (Python.h, patchlevel.h). ${_td_found_note}")
-# Each platform shows only its own: the import library folder on Windows, the
-# framework folder on macOS. (Either is still accepted on the command line on
-# the other platform, where it is reported as not used.)
+# Each platform shows only its own: the header and import library folders on
+# Windows, the framework on macOS. (The others are still accepted on the
+# command line, where they are reported as not used.)
 if(NOT APPLE)
+	set(TD_PYTHON_INCLUDE_DIR "" CACHE STRING
+		"Windows: Python header folder (Python.h, patchlevel.h). ${_td_found_note}")
 	set(TD_PYTHON_LIB_DIR "" CACHE PATH
 		"Windows: folder with the Python import library (python311.lib). ${_td_found_note}")
 else()
@@ -336,8 +337,14 @@ endif()
 # Set, but not used on this platform: say so rather than ignore it.
 if(WIN32 AND TD_PYTHON_FRAMEWORK_DIR)
 	message(STATUS "TD_PYTHON_FRAMEWORK_DIR is for macOS builds; not used on Windows.")
-elseif(APPLE AND TD_PYTHON_LIB_DIR)
-	message(STATUS "TD_PYTHON_LIB_DIR is for Windows builds; not used on macOS, where plugins resolve Python from TouchDesigner.")
+elseif(APPLE)
+	foreach(_td_var TD_PYTHON_INCLUDE_DIR TD_PYTHON_LIB_DIR)
+		if(${_td_var})
+			message(STATUS "${_td_var} is for Windows builds; not used on macOS, where Python's headers come from TD_PYTHON_FRAMEWORK_DIR.")
+		endif()
+		# Read as empty from here on, so nothing below uses it on macOS.
+		set(${_td_var} "")
+	endforeach()
 endif()
 
 if(APPLE)
@@ -696,13 +703,7 @@ function(_td_find_python prefix)
 		# Half of the pair: never combine an explicit library with headers
 		# from the installation. No candidates, so nothing is found.
 		set(error "TD_PYTHON_LIB_DIR is set to '${TD_PYTHON_LIB_DIR}', but TD_PYTHON_INCLUDE_DIR is not. Set TD_PYTHON_INCLUDE_DIR to the matching headers, or clear TD_PYTHON_LIB_DIR to use the Python in TD_INSTALLATION_PATH.")
-	elseif(APPLE AND TD_PYTHON_INCLUDE_DIR AND TD_PYTHON_FRAMEWORK_DIR
-			AND NOT IS_DIRECTORY "${TD_PYTHON_FRAMEWORK_DIR}/Python.framework"
-			AND NOT TD_PYTHON_FRAMEWORK_DIR MATCHES "/Python\\.framework$")
-		# Both given: the headers come from TD_PYTHON_INCLUDE_DIR, but a
-		# framework folder that holds no framework is still a mistake.
-		set(error "TD_PYTHON_FRAMEWORK_DIR is set to '${TD_PYTHON_FRAMEWORK_DIR}', which has no Python.framework.")
-	elseif(TD_PYTHON_INCLUDE_DIR AND (WIN32 OR APPLE))
+	elseif(WIN32 AND TD_PYTHON_INCLUDE_DIR)
 		# Given explicitly: no import library folder goes with them, so on
 		# Windows TD_PYTHON_LIB_DIR is needed too (checked below).
 		set(inc_candidates ${TD_PYTHON_INCLUDE_DIR})
@@ -935,8 +936,11 @@ function(_td_find_python prefix)
 		endif()
 		if(NOT found_label STREQUAL expected_label)
 			set(found FALSE)
-			if(TD_PYTHON_INCLUDE_DIR OR TD_PYTHON_LIB_DIR OR (APPLE AND TD_PYTHON_FRAMEWORK_DIR))
-				set(py_from "The Python given by TD_PYTHON_INCLUDE_DIR / TD_PYTHON_LIB_DIR / TD_PYTHON_FRAMEWORK_DIR is")
+			if(APPLE AND TD_PYTHON_FRAMEWORK_DIR)
+				set(py_from "The Python.framework given by TD_PYTHON_FRAMEWORK_DIR is")
+				set(py_hint "Point TD_PYTHON_FRAMEWORK_DIR at a Python ${expected_label} framework.")
+			elseif(TD_PYTHON_INCLUDE_DIR OR TD_PYTHON_LIB_DIR)
+				set(py_from "The Python given by TD_PYTHON_INCLUDE_DIR / TD_PYTHON_LIB_DIR is")
 				set(py_hint "Point TD_PYTHON_INCLUDE_DIR and TD_PYTHON_LIB_DIR at a Python ${expected_label} build.")
 			else()
 				set(py_from "TouchDesigner in '${TD_INSTALLATION_PATH}' ships")
@@ -947,8 +951,8 @@ function(_td_find_python prefix)
 	endif()
 
 	if(found)
-		_td_show_found(TD_PYTHON_INCLUDE_DIR "${inc}")
 		if(WIN32)
+			_td_show_found(TD_PYTHON_INCLUDE_DIR "${inc}")
 			get_filename_component(found_lib_dir "${libs}" DIRECTORY)
 			_td_show_found(TD_PYTHON_LIB_DIR "${found_lib_dir}")
 		elseif(APPLE AND framework)
@@ -1361,10 +1365,27 @@ function(td_add_custom_op target)
 	endif()
 
 	# ---- Install: copy the plugin into TouchDesigner's Plugins folder ---------
-	# MODULE libraries (.dll, and .plugin bundles on macOS) use LIBRARY.
-	install(TARGETS ${target}
-		LIBRARY DESTINATION .
-		RUNTIME DESTINATION .)
+	if(APPLE)
+		# The .plugin in the output folder can be a symlink rather than the
+		# bundle: once Xcode has archived or installed (SKIP_INSTALL NO, above),
+		# it builds the bundle in UninstalledProducts and leaves a relative
+		# symlink to it here. install(TARGETS) would copy that symlink, which
+		# is dead in the destination, so copy the bundle it resolves to.
+		set(bundle "${out_dir}/${target}.plugin")
+		install(CODE "
+			get_filename_component(_td_bundle \"${bundle}\" REALPATH)
+			if(NOT IS_DIRECTORY \"\${_td_bundle}\")
+				message(FATAL_ERROR \"${target}: '${bundle}' has not been built (or is a symlink to '\${_td_bundle}', which does not exist). Build ${target} before installing.\")
+			endif()
+			file(INSTALL DESTINATION \"\${CMAKE_INSTALL_PREFIX}\" TYPE DIRECTORY
+				FILES \"\${_td_bundle}\" USE_SOURCE_PERMISSIONS)
+		")
+	else()
+		# MODULE libraries (.dll) use LIBRARY.
+		install(TARGETS ${target}
+			LIBRARY DESTINATION .
+			RUNTIME DESTINATION .)
+	endif()
 
 	# When this sample is the top-level project, make it the VS startup project.
 	if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
