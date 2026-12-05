@@ -299,7 +299,7 @@ Visual Studio and Xcode are set up to launch TouchDesigner (with `TOUCH_TEXT_CON
 | `TD_PLUGIN_OUTPUT_DIR` | `<build folder>/plugins` | Folder the built plugins are written to. |
 | `CMAKE_INSTALL_PREFIX` | TouchDesigner's Plugins folder | Where `cmake --install` copies the plugins (see [Installing into TouchDesigner](#installing-into-touchdesigner)). |
 | `TD_INSTALLATION_PATH` | `C:/Program Files/Derivative/TouchDesigner` (Windows), `/Applications/TouchDesigner.app` (macOS) | Root of the TouchDesigner installation. Its bundled OpenCV and the debugger executable are found relative to it. |
-| `TD_PYTHON_INCLUDE_DIR`, `TD_PYTHON_LIB_DIR` (Windows), `TD_PYTHON_FRAMEWORK_DIR` (macOS) | found in `TD_INSTALLATION_PATH` | Where TouchDesigner's Python headers and import library are (see [Building without a TouchDesigner installation](#building-without-a-touchdesigner-installation)). |
+| `TD_PYTHON_INCLUDE_DIR`, `TD_PYTHON_LIB_DIR` (Windows), `TD_PYTHON_FRAMEWORK_DIR` (macOS) | found in `TD_INSTALLATION_PATH` | Where TouchDesigner's Python headers and import library (Windows) or framework (macOS) are (see [Building without a TouchDesigner installation](#building-without-a-touchdesigner-installation)). |
 | `TD_OPENCV_INCLUDE_DIR`, `TD_OPENCV_LIB_DIR` | found in `TD_INSTALLATION_PATH` | Where TouchDesigner's OpenCV headers and libraries are (see the same section). |
 | `TD_USE_BUNDLED_OPENCV` | `ON` | Link TouchDesigner's OpenCV. `OFF` uses `find_package(OpenCV)` / `OpenCV_DIR`. |
 | `ONNXRUNTIME_ROOT` | `C:/Program Files/onnxruntime` | Location of the extracted ONNX Runtime package (see [Installing the ONNX Runtime](#installing-the-onnx-runtime-windows-only)). Only appears once an operator that uses ONNX Runtime is configured. |
@@ -314,9 +314,9 @@ By default Python and OpenCV come from the TouchDesigner installation in `TD_INS
 
 | Variable | Folder |
 | --- | --- |
-| `TD_PYTHON_INCLUDE_DIR` | Python's headers: the folder with `Python.h` and `patchlevel.h`. If it doesn't have `pyconfig.h`, a `PC` folder holding it, inside this folder or next to it as in a CPython source tree, is added automatically. Other folders the headers need can be listed after it. |
+| `TD_PYTHON_INCLUDE_DIR` | Windows: Python's headers, the folder with `Python.h` and `patchlevel.h`. If it doesn't have `pyconfig.h`, a `PC` folder holding it, inside this folder or next to it as in a CPython source tree, is added automatically. Other folders the headers need can be listed after it. |
 | `TD_PYTHON_LIB_DIR` | Windows: the folder with Python's import library. The library that matches the headers is picked from it: `python311.lib` for Python 3.11 headers, or `python311t.lib` for a free-threaded Python (when `pyconfig.h` defines `Py_GIL_DISABLED`, or the samples target one). Never the `_d` debug library. |
-| `TD_PYTHON_FRAMEWORK_DIR` | macOS: the folder holding `Python.framework` (or the framework itself), to take the headers from instead of TouchDesigner.app. |
+| `TD_PYTHON_FRAMEWORK_DIR` | macOS: the folder holding `Python.framework` (or the framework itself). Python's headers, `pyconfig.h` included, come from the framework instead of TouchDesigner.app's. On macOS this is the only Python path: `TD_PYTHON_INCLUDE_DIR` and `TD_PYTHON_LIB_DIR` are reported as not used. |
 | `TD_OPENCV_INCLUDE_DIR` | The folder with `opencv2/core/version.hpp`. |
 | `TD_OPENCV_LIB_DIR` | The folder with OpenCV's libraries: the import libraries (`opencv_core4110.lib`) on Windows, the `.dylib`s on macOS. The ones matching the headers' version are linked. |
 
@@ -329,7 +329,7 @@ cmake -S . -B build -DTD_INSTALLATION_PATH= \
 * Use forward slashes in these paths. Backslashes are removed by most shells unless the path is quoted, and `C:\dev\python` then reaches CMake as `C:devpython`, a path relative to the current folder.
 * The version checks still apply: the samples need Python 3.11 and OpenCV 4.x, as the TouchDesigner 2025 series ships them.
 * Set `TD_INSTALLATION_PATH` empty, as above, when there is no installation at all.
-* The paths come in pairs, so that headers and libraries can't come from different builds: set both Python paths or neither, and both OpenCV paths or neither. (On macOS, Python needs only `TD_PYTHON_INCLUDE_DIR` or `TD_PYTHON_FRAMEWORK_DIR`.) Configuring stops if only one of a pair is set, or if a path doesn't hold what it should.
+* The paths come in pairs, so that headers and libraries can't come from different builds: set both Python paths or neither, and both OpenCV paths or neither. (On macOS, Python comes from `TD_PYTHON_FRAMEWORK_DIR` alone.) Configuring stops if only one of a pair is set, or if a path doesn't hold what it should.
 * Configuring also stops on any other `TD_PYTHON_*` or `TD_OPENCV_*` variable, such as a misspelt name, which CMake would otherwise ignore and so build against the installation instead.
 * The OpenCV paths are for TouchDesigner's OpenCV, so they can't be combined with `TD_USE_BUNDLED_OPENCV=OFF`.
 * Paths left empty are filled in with what was found in `TD_INSTALLATION_PATH`, so `cmake-gui` and `ccmake` show where everything comes from. A value filled in this way keeps following `TD_INSTALLATION_PATH` when it changes; editing it makes it explicit, and clearing it goes back to the installation.
